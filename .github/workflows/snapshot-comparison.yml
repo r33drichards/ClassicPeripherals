@@ -1,0 +1,56 @@
+name: RISC-V snapshot regression comparison
+on:
+  push:
+    branches: [ci-riscv-snapshot-pair]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "Test only (PR 26)"
+            revision: b1ef82b6629f8051107dc85838bd18cb21dc0dd2
+          - name: "Test with fix (PR 27)"
+            revision: d975c0dfca6e6f981841879401e3b350838eb91f
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '25'
+          distribution: temurin
+      - name: Verify revision
+        run: |
+          git log -1 --oneline
+          test "$(git rev-parse HEAD)" = "${{ matrix.revision }}"
+      - name: Run common tests
+        run: bash gradlew --console=plain :common:test
+      - name: Show assertion details
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          import os
+          reports = list(Path('common/build/test-results/test').glob('TEST-*.MachineTest.xml'))
+          if not reports:
+              raise SystemExit("No result produced for MachineTest")
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              print('### MachineTest at `${{ matrix.revision }}`', file=out)
+              for result in reports:
+                  for test in ET.parse(result).iter('testcase'):
+                      failure = test.find('failure')
+                      verdict = 'PASS' if failure is None else failure.get('message', 'FAIL')
+                      line = f"- {test.get('name')} — `{verdict}`"
+                      print(line)
+                      print(line, file=out)
+          PY
